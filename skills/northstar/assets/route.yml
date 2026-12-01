@@ -1,0 +1,30 @@
+name: Northstar task route
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions:
+  contents: read
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CONTRACT: __CONTRACT__
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - name: Route the declared task against the base contract
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          with open(os.environ["GITHUB_EVENT_PATH"]) as source:
+              event = json.load(source)
+          item = event.get("pull_request") or event["issue"]
+          task = item["title"] + "\n" + (item.get("body") or "")
+          # Pass input as data, with the option terminator for leading hyphens.
+          sys.exit(subprocess.call([sys.executable, ".northstar/contract.py", "route", "--", os.environ["CONTRACT"], task]))
+          PY

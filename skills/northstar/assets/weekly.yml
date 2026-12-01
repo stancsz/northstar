@@ -1,0 +1,42 @@
+name: Northstar weekly review
+on:
+  schedule:
+    - cron: '17 14 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CONTRACT: __CONTRACT__
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Collect issues and pull requests updated within the review window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '7 days ago' +%FT%TZ)
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues?state=all&since=$since&per_page=100" \
+            --jq '[.[][] | {number,title,body,url:.html_url}]' > "$RUNNER_TEMP/items.json"
+      - name: Review recent commits and backlog
+        run: |
+          python3 .northstar/contract.py audit "$CONTRACT" --items "$RUNNER_TEMP/items.json" > "$RUNNER_TEMP/audit.json"
+          python3 - "$RUNNER_TEMP/audit.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as source:
+              report = json.load(source)
+          print(f"Reviewed {len(report['items'])} items. Flagged {report['review_count']} for follow-up.")
+          print("Tagged work still needs an agent to check the underlying change.")
+          for row in report["items"]:
+              if row["flags"]:
+                  # Only system-generated IDs/URLs and fixed flag categories enter the summary.
+                  reasons = ", ".join(flag.split(":")[0] for flag in row["flags"])
+                  print(f"- {row['kind']} {row['item']}: {reasons}")
+          PY
